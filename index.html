@@ -8,7 +8,7 @@
   QUICKSTART
   ──────────
   1. python -m http.server 8080
-  2. Open http://localhost:8080/webrtc.html in two browser windows
+  2. Open http://localhost:8080/index.html in two browser windows
   3. Window A  →  "Generate Offer"  →  copy the text  →  send to Window B
   4. Window B  →  paste in Offer field  →  "Generate Answer"  →  copy  →  send back
   5. Window A  →  paste in Answer field  →  "Connect"
@@ -17,7 +17,7 @@
   ACROSS DEVICES (same network)
   ──────────────────────────────
   Find local IP with `ipconfig` (Win) or `ifconfig` (Mac/Linux).
-  Run `python -m http.server 8080` then open http://YOUR_IP:8080/webrtc.html
+  Run `python -m http.server 8080` then open http://YOUR_IP:8080/index.html
   Share offer/answer text via any messaging app.
 
   ACROSS THE INTERNET
@@ -1521,7 +1521,7 @@ body {
           </div>
 
           <!-- STEP 2: Receive and Answer -->
-          <div class="step-card locked" id="step-2" role="region" aria-label="Step 2: Paste Offer and Generate Answer">
+          <div class="step-card active" id="step-2" role="region" aria-label="Step 2: Paste Offer and Generate Answer">
             <div class="step-card-head">
               <div class="step-num" aria-hidden="true">2</div>
               <div>
@@ -1720,10 +1720,15 @@ const ICE_CONFIG = {
     { urls: 'stun:stun1.l.google.com:19302' },
     { urls: 'stun:stun2.l.google.com:19302' },
     { urls: 'stun:stun.cloudflare.com:3478' },
-    /*
-      Add TURN server here for corporate firewalls / symmetric NAT:
-      { urls:'turn:YOUR_HOST:3478', username:'USER', credential:'PASS' }
-    */
+    {
+      urls: [
+        'turn:openrelay.metered.ca:80',
+        'turn:openrelay.metered.ca:443',
+        'turn:openrelay.metered.ca:443?transport=tcp',
+      ],
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
   ],
   iceCandidatePoolSize: 10,
 };
@@ -1968,6 +1973,7 @@ async function createOffer() {
     btn.innerHTML = renderCheckIcon() + 'Offer ready';
 
     setStepState(2, 'active');
+    setStepState(3, 'active');
     logEvent(`Offer ready (${(blob.length / 1024).toFixed(1)} KB). Copy and send to the other person.`, 'ok');
     toast('Offer generated. Copy it and send to the other person.', 'info');
 
@@ -2401,7 +2407,7 @@ function resetProgressTrack() {
 
 function resetStepCards() {
   document.getElementById('step-1').className = 'step-card active';
-  document.getElementById('step-2').className = 'step-card locked';
+  document.getElementById('step-2').className = 'step-card active';
   document.getElementById('step-3').className = 'step-card locked';
 }
 
@@ -2473,26 +2479,35 @@ function copyField(fieldId, btn) {
 
   const originalHTML = btn.innerHTML;
 
-  navigator.clipboard.writeText(val)
-    .then(() => {
-      btn.innerHTML = renderCheckIcon() + 'Copied';
-      btn.classList.add('copy-flash');
-      setTimeout(() => {
-        btn.innerHTML = originalHTML;
-        btn.classList.remove('copy-flash');
-      }, 2000);
-    })
-    .catch(() => {
-      // Fallback: select and execCommand
-      const ta = document.getElementById(fieldId);
-      ta.select();
-      try {
-        document.execCommand('copy');
-        logEvent('Copied to clipboard via fallback', 'ok');
-      } catch (e) {
-        logEvent('Could not copy automatically — please copy manually', 'warn');
-      }
-    });
+  const doFallbackCopy = () => {
+    const ta = document.getElementById(fieldId);
+    ta.select();
+    try {
+      document.execCommand('copy');
+      logEvent('Copied to clipboard via fallback', 'ok');
+    } catch (e) {
+      logEvent('Could not copy automatically — please copy manually', 'warn');
+    }
+  };
+
+  const showCopied = () => {
+    btn.innerHTML = renderCheckIcon() + 'Copied';
+    btn.classList.add('copy-flash');
+    setTimeout(() => {
+      btn.innerHTML = originalHTML;
+      btn.classList.remove('copy-flash');
+    }, 2000);
+  };
+
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(val)
+      .then(showCopied)
+      .catch(doFallbackCopy);
+  } else {
+    doFallbackCopy();
+    showCopied();
+  }
+
 }
 
 // ──────────────────────────────────────────────────────────────────
