@@ -1280,6 +1280,47 @@ body {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+
+/* ── ROOM PANEL ── */
+.room-panel { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.room-section-title { font-size: 13px; font-weight: 600; color: var(--text-primary); }
+.room-section-desc { font-size: 12px; color: var(--text-secondary); }
+.room-btn { width: 100%; justify-content: center; }
+.room-divider { display: flex; align-items: center; gap: 10px; color: var(--text-tertiary); font-size: 11px; }
+.room-divider::before, .room-divider::after { content: ''; flex: 1; height: 1px; background: var(--border-1); }
+.room-join-row { display: flex; gap: 8px; }
+.room-code-input { flex: 1; background: var(--surface-2); border: 1px solid var(--border-2); border-radius: var(--r-md); padding: 8px 12px; color: var(--text-primary); font-family: var(--font-mono); font-size: 16px; letter-spacing: 0.15em; text-transform: uppercase; outline: none; }
+.room-code-input:focus { border-color: var(--accent); }
+.room-join-btn { padding: 0 16px; }
+.room-code-display { font-family: var(--font-mono); font-size: 32px; font-weight: 700; letter-spacing: 0.2em; color: var(--accent); text-align: center; padding: 16px; background: var(--accent-dim); border-radius: var(--r-lg); border: 1px solid var(--accent-glow); cursor: default; user-select: all; }
+.btn-toggle-manual { background: none; border: none; color: var(--text-tertiary); font-size: 11px; cursor: pointer; padding: 4px 0; text-align: left; }
+.btn-toggle-manual:hover { color: var(--text-secondary); }
+.join-status { font-size: 11px; color: var(--text-secondary); min-height: 16px; }
+
+/* ── CHAT PANEL ── */
+.chat-panel { display: flex; flex-direction: column; height: 100%; }
+.chat-messages { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.chat-msg { display: flex; flex-direction: column; max-width: 80%; }
+.chat-msg.self { align-self: flex-end; align-items: flex-end; }
+.chat-msg.remote { align-self: flex-start; align-items: flex-start; }
+.chat-bubble { padding: 8px 12px; border-radius: 16px; font-size: 13px; line-height: 1.4; word-break: break-word; }
+.chat-msg.self .chat-bubble { background: var(--accent); color: #fff; border-bottom-right-radius: 4px; }
+.chat-msg.remote .chat-bubble { background: var(--surface-3); color: var(--text-primary); border-bottom-left-radius: 4px; }
+.chat-time { font-size: 10px; color: var(--text-tertiary); margin-top: 2px; padding: 0 4px; }
+.chat-input-wrap { display: flex; gap: 8px; padding: 12px; border-top: 1px solid var(--border-1); align-items: flex-end; }
+.chat-input { flex: 1; background: var(--surface-2); border: 1px solid var(--border-2); border-radius: var(--r-md); padding: 8px 12px; color: var(--text-primary); font-size: 13px; font-family: var(--font-sans); resize: none; outline: none; line-height: 1.4; }
+.chat-input:focus { border-color: var(--accent); }
+.chat-send-btn { padding: 8px 12px; flex-shrink: 0; }
+.tab-item.has-badge { position: relative; }
+.tab-item.has-badge::after { content: ''; position: absolute; top: 6px; right: 6px; width: 6px; height: 6px; background: var(--accent); border-radius: 50%; }
+
+/* ── MOBILE ── */
+@media (max-width: 640px) {
+  .app-shell { grid-template-rows: 60vh 1fr; }
+  .control-bar { flex-wrap: wrap; gap: 8px; padding: 8px 12px; }
+  .icon-btn { width: 40px; height: 40px; }
+  .room-code-display { font-size: 24px; }
+}
 </style>
 </head>
 <body>
@@ -1446,6 +1487,10 @@ body {
         </svg>
         Files
       </div>
+      <div class="tab-item" role="tab" id="tab-chat" aria-selected="false" aria-controls="panel-chat" tabindex="-1" onclick="switchTab('chat')">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>
+        Chat
+      </div>
       <div class="tab-item" role="tab" id="tab-log" aria-selected="false" aria-controls="panel-log" tabindex="-1" onclick="switchTab('log')">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
@@ -1459,6 +1504,35 @@ body {
 
       <!-- SIGNALING PANEL -->
       <div class="tab-panel active" role="tabpanel" id="panel-signal" aria-labelledby="tab-signal">
+
+        <!-- ROOM MODE (primary) -->
+        <div id="room-signaling" class="room-panel">
+          <div id="room-create-actions">
+            <div class="room-section-title">Create a room</div>
+            <div class="room-section-desc">Share the code with the other person</div>
+            <button class="pill-btn primary room-btn" id="btn-create-room" onclick="createRoom()">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              Create Room
+            </button>
+            <div class="room-divider"><span>or join existing</span></div>
+            <div class="room-join-row">
+              <input class="room-code-input" id="join-code-input" placeholder="XXXXXX" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false" oninput="this.value=this.value.toUpperCase()" onkeydown="if(event.key==='Enter')joinRoom()">
+              <button class="pill-btn room-join-btn" id="btn-join-room" onclick="joinRoom()">Join</button>
+            </div>
+            <div class="join-status" id="join-status"></div>
+          </div>
+
+          <div id="room-waiting" class="hidden">
+            <div class="room-section-title">Your room code</div>
+            <div class="room-code-display" id="room-code-display">------</div>
+            <div class="room-section-desc">Share this code. Waiting for peer to join...</div>
+            <button class="pill-btn" onclick="resetRoom()">Cancel</button>
+          </div>
+
+          <button class="btn-toggle-manual" id="btn-toggle-manual" onclick="toggleManualMode()">Manual mode ↓</button>
+        </div>
+
+        <div id="manual-signaling" class="hidden">
         <div class="signaling-panel">
 
           <!-- Progress track -->
@@ -1605,6 +1679,7 @@ body {
             Hang Up and Reset
           </button>
         </div>
+        </div><!-- /manual-signaling -->
       </div>
 
       <!-- FILES PANEL -->
@@ -1647,6 +1722,19 @@ body {
         </div>
       </div>
 
+      <!-- CHAT PANEL -->
+      <div class="tab-panel" role="tabpanel" id="panel-chat" aria-labelledby="tab-chat">
+        <div class="chat-panel">
+          <div class="chat-messages" id="chat-messages"></div>
+          <div class="chat-input-wrap">
+            <textarea class="chat-input" id="chat-input" placeholder="Type a message... (Enter to send)" rows="2" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendChat();}"></textarea>
+            <button class="pill-btn primary chat-send-btn" onclick="sendChat()">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+
       <!-- LOG PANEL -->
       <div class="tab-panel" role="tabpanel" id="panel-log" aria-labelledby="tab-log">
         <div class="log-panel">
@@ -1665,6 +1753,8 @@ body {
 
 <!-- Toast container -->
 <div class="toast-container" id="toast-container" aria-live="assertive" aria-atomic="true"></div>
+
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" crossorigin="anonymous"></script>
 
 <script>
 /*
@@ -1718,17 +1808,7 @@ const ICE_CONFIG = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
-    { urls: 'stun:stun2.l.google.com:19302' },
     { urls: 'stun:stun.cloudflare.com:3478' },
-    {
-      urls: [
-        'turn:openrelay.metered.ca:80',
-        'turn:openrelay.metered.ca:443',
-        'turn:openrelay.metered.ca:443?transport=tcp',
-      ],
-      username: 'openrelayproject',
-      credential: 'openrelayproject',
-    },
   ],
   iceCandidatePoolSize: 10,
 };
@@ -1748,6 +1828,11 @@ let _sendQueue    = Promise.resolve();
 
 // in-flight receive state
 let _rx = null; // { fileId, name, size, mime, chunks, received, itemEl }
+
+// PeerJS state
+let peer = null;
+let peerMediaConn = null;
+let peerDataConn = null;
 
 // ──────────────────────────────────────────────────────────────────
 // C.  RTCPeerConnection LIFECYCLE
@@ -1785,6 +1870,9 @@ function buildPeerConnection() {
       document.getElementById('stats-bar').classList.add('visible');
       startStatsPolling();
       toast('Connection established', 'ok');
+      const bc = document.getElementById('btn-connect');
+      bc.disabled = false;
+      bc.innerHTML = renderCheckIcon() + 'Connected';
     }
     if (s === 'failed') {
       setConnBadge('error', 'Connection failed');
@@ -1792,6 +1880,12 @@ function buildPeerConnection() {
     }
     if (s === 'disconnected') {
       setConnBadge('connecting', 'Reconnecting...');
+      setTimeout(() => {
+        if (pc && pc.connectionState === 'disconnected') {
+          pc.restartIce();
+          logEvent('ICE restart attempted', 'info');
+        }
+      }, 3000);
     }
   };
 
@@ -2088,6 +2182,238 @@ function waitForIceComplete(peerConn) {
 }
 
 // ──────────────────────────────────────────────────────────────────
+// P2.  ROOM-BASED SIGNALING (PeerJS)
+// ──────────────────────────────────────────────────────────────────
+function generateRoomCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = '';
+  for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
+  return code;
+}
+
+function createRoom() {
+  const btn = document.getElementById('btn-create-room');
+  btn.disabled = true;
+  btn.textContent = 'Creating...';
+  cleanupPeer();
+
+  const code = generateRoomCode();
+  const resetCreateBtn = () => {
+    btn.disabled = false;
+    btn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> Create Room';
+  };
+
+  try {
+    peer = new Peer(code, { debug: 0 });
+  } catch(e) {
+    toast('PeerJS not available — use Manual mode', 'error');
+    resetCreateBtn();
+    return;
+  }
+
+  peer.on('error', err => {
+    if (err.type === 'unavailable-id') {
+      peer.destroy(); createRoom(); return;
+    }
+    logEvent('PeerJS error: ' + err.type, 'error');
+    toast('Room error: ' + err.type + ' — try Manual mode', 'error');
+    resetCreateBtn();
+  });
+
+  peer.on('open', id => {
+    document.getElementById('room-code-display').textContent = id;
+    document.getElementById('room-waiting').classList.remove('hidden');
+    document.getElementById('room-create-actions').classList.add('hidden');
+    setConnBadge('connecting', 'Waiting for peer...');
+    logEvent('Room created: ' + id + '. Waiting for peer...', 'ok');
+    toast('Room ' + id + ' created — share the code', 'info');
+  });
+
+  peer.on('connection', conn => {
+    peerDataConn = conn;
+    setupPeerData(conn);
+    logEvent('Peer joined room', 'ok');
+    toast('Peer connected!', 'ok');
+  });
+
+  peer.on('call', call => {
+    peerMediaConn = call;
+    call.answer(localStream || undefined);
+    setupPeerMedia(call);
+    logEvent('Incoming call — answering', 'info');
+  });
+}
+
+function joinRoom() {
+  const input = document.getElementById('join-code-input');
+  const code = input.value.trim().toUpperCase();
+  if (code.length < 4) { toast('Enter the room code', 'warn'); return; }
+
+  const btn = document.getElementById('btn-join-room');
+  btn.disabled = true; btn.textContent = 'Joining...';
+  cleanupPeer();
+
+  try {
+    peer = new Peer({ debug: 0 });
+  } catch(e) {
+    toast('PeerJS not available — use Manual mode', 'error');
+    btn.disabled = false; btn.textContent = 'Join';
+    return;
+  }
+
+  peer.on('error', err => {
+    logEvent('PeerJS error: ' + err.type, 'error');
+    toast('Cannot join: ' + err.type, 'error');
+    btn.disabled = false; btn.textContent = 'Join';
+  });
+
+  peer.on('open', () => {
+    peerDataConn = peer.connect(code, { reliable: true });
+    setupPeerData(peerDataConn);
+
+    if (localStream) {
+      peerMediaConn = peer.call(code, localStream);
+      setupPeerMedia(peerMediaConn);
+    } else {
+      // Call with empty stream so host can answer; media added when camera starts
+      const empty = new MediaStream();
+      peerMediaConn = peer.call(code, empty);
+      setupPeerMedia(peerMediaConn);
+    }
+
+    document.getElementById('join-status').textContent = 'Connecting to ' + code + '...';
+    setConnBadge('connecting', 'Joining room...');
+    logEvent('Joining room ' + code, 'info');
+    btn.disabled = false; btn.textContent = 'Join';
+  });
+}
+
+function setupPeerMedia(call) {
+  call.on('stream', remoteStream => {
+    const rv = document.getElementById('remote-video');
+    rv.srcObject = remoteStream;
+    document.getElementById('remote-empty').classList.add('hidden');
+    setConnBadge('connected', 'Connected');
+    document.getElementById('stats-bar').classList.add('visible');
+    logEvent('Remote video stream received', 'ok');
+    toast('Video connected!', 'ok');
+  });
+  call.on('close', () => {
+    logEvent('Media call closed', 'info');
+  });
+  call.on('error', err => {
+    logEvent('Media call error: ' + err, 'error');
+  });
+}
+
+function setupPeerData(conn) {
+  conn.on('open', () => {
+    logEvent('Data channel open via PeerJS', 'ok');
+    const pill = document.getElementById('channel-pill');
+    pill.textContent = 'Open'; pill.classList.add('open');
+  });
+  conn.on('data', data => {
+    if (typeof data === 'string') {
+      try {
+        const msg = JSON.parse(data);
+        if (msg.type === 'chat') {
+          receiveChatMessage(msg);
+        } else {
+          handleFileSignal(msg);
+        }
+      } catch(_) {}
+    } else {
+      handleFileChunk(data);
+    }
+  });
+  conn.on('close', () => {
+    logEvent('Data channel closed', 'info');
+    const pill = document.getElementById('channel-pill');
+    pill.textContent = 'Closed'; pill.classList.remove('open');
+  });
+  conn.on('error', err => logEvent('Data channel error: ' + err, 'error'));
+}
+
+function cleanupPeer() {
+  if (peerMediaConn) { try { peerMediaConn.close(); } catch(_) {} peerMediaConn = null; }
+  if (peerDataConn)  { try { peerDataConn.close();  } catch(_) {} peerDataConn = null; }
+  if (peer)          { try { peer.destroy();         } catch(_) {} peer = null; }
+}
+
+function toggleManualMode() {
+  const manual = document.getElementById('manual-signaling');
+  const btn = document.getElementById('btn-toggle-manual');
+  const hidden = manual.classList.toggle('hidden');
+  btn.textContent = hidden ? 'Manual mode ↓' : 'Manual mode ↑';
+}
+
+function resetRoom() {
+  cleanupPeer();
+  document.getElementById('room-create-actions').classList.remove('hidden');
+  document.getElementById('room-waiting').classList.add('hidden');
+  const rcb = document.getElementById('btn-create-room');
+  rcb.disabled = false;
+  rcb.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> Create Room';
+  setConnBadge('', 'Not connected');
+}
+
+// Override sendFiles to use whichever data channel is open
+function getActiveDataChannel() {
+  if (peerDataConn && peerDataConn.open) return { send: d => peerDataConn.send(d), bufferedAmount: 0, readyState: 'open' };
+  if (dataChannel && dataChannel.readyState === 'open') return dataChannel;
+  return null;
+}
+
+// ──────────────────────────────────────────────────────────────────
+// CHAT
+// ──────────────────────────────────────────────────────────────────
+function sendChat() {
+  const input = document.getElementById('chat-input');
+  const text = input.value.trim();
+  if (!text) return;
+
+  const ch = getActiveDataChannel();
+  if (!ch || ch.readyState !== 'open') {
+    toast('Not connected — connect first', 'warn'); return;
+  }
+
+  const msg = { type: 'chat', text, ts: Date.now(), self: true };
+  ch.send(JSON.stringify({ type: 'chat', text, ts: msg.ts }));
+  appendChatMessage(text, true);
+  input.value = '';
+  input.style.height = 'auto';
+}
+
+function receiveChatMessage(msg) {
+  appendChatMessage(msg.text, false);
+  // Show badge if not on chat tab
+  const chatTab = document.getElementById('tab-chat');
+  if (!chatTab.classList.contains('active')) {
+    chatTab.classList.add('has-badge');
+  }
+  toast('New message', 'info');
+}
+
+function appendChatMessage(text, self) {
+  const container = document.getElementById('chat-messages');
+  const row = document.createElement('div');
+  row.className = 'chat-msg ' + (self ? 'self' : 'remote');
+
+  const bubble = document.createElement('div');
+  bubble.className = 'chat-bubble';
+  bubble.textContent = text;
+
+  const time = document.createElement('div');
+  time.className = 'chat-time';
+  const now = new Date();
+  time.textContent = now.getHours().toString().padStart(2,'0') + ':' + now.getMinutes().toString().padStart(2,'0');
+
+  row.append(bubble, time);
+  container.appendChild(row);
+  container.scrollTop = container.scrollHeight;
+}
+
+// ──────────────────────────────────────────────────────────────────
 // I.  DATA CHANNEL
 // ──────────────────────────────────────────────────────────────────
 function initDataChannel(ch) {
@@ -2113,7 +2439,12 @@ function initDataChannel(ch) {
 
   ch.onmessage = ({ data }) => {
     if (typeof data === 'string') {
-      handleFileSignal(JSON.parse(data));
+      const msg = JSON.parse(data);
+      if (msg.type === 'chat') {
+        receiveChatMessage(msg);
+      } else {
+        handleFileSignal(msg);
+      }
     } else {
       handleFileChunk(data);
     }
@@ -2124,25 +2455,29 @@ function initDataChannel(ch) {
 // J.  FILE TRANSFER — SEND
 // ──────────────────────────────────────────────────────────────────
 function sendFiles(fileList) {
-  if (!dataChannel || dataChannel.readyState !== 'open') {
-    toast('Data channel not open. Complete the connection first.', 'warn');
+  const ch = getActiveDataChannel();
+  if (!ch) {
+    toast('Not connected. Connect first.', 'warn');
     return;
   }
   Array.from(fileList).forEach(f => {
     _sendQueue = _sendQueue.then(() => doSendFile(f));
   });
-  // Reset the input so the same file can be re-selected
   document.getElementById('file-input').value = '';
 }
 
 async function doSendFile(file) {
+  const ch = dataChannel || (peerDataConn && peerDataConn.open ? peerDataConn : null);
+  if (!ch) { logEvent('No data channel for file transfer', 'error'); return; }
+  const isPeerJS = !!(peerDataConn && peerDataConn.open && ch === peerDataConn);
+
   const fileId = `f${Date.now()}_${_fileIdSeed++}`;
   const itemEl = addFileItem(fileId, file.name, file.size, 'Sending');
 
   logEvent(`Sending "${file.name}" (${fmtBytes(file.size)})`, 'info');
 
   // Signal start
-  dataChannel.send(JSON.stringify({
+  ch.send(JSON.stringify({
     type: 'file-start', fileId,
     name: file.name,
     size: file.size,
@@ -2154,22 +2489,25 @@ async function doSendFile(file) {
 
   while (offset < buffer.byteLength) {
     // Back-pressure: wait until buffer drains below 2 MB
-    if (dataChannel.bufferedAmount > 2 * 1024 * 1024) {
+    // PeerJS DataConnection doesn't support bufferedAmountLowThreshold — use simple yield
+    if (!isPeerJS && (ch.bufferedAmount ?? 0) > 2 * 1024 * 1024) {
       await new Promise(res => {
-        dataChannel.bufferedAmountLowThreshold = 256 * 1024;
-        dataChannel.addEventListener('bufferedamountlow', res, { once: true });
+        ch.bufferedAmountLowThreshold = 256 * 1024;
+        ch.addEventListener('bufferedamountlow', res, { once: true });
       });
+    } else if (isPeerJS) {
+      await new Promise(r => setTimeout(r, 10));
     }
 
     const end   = Math.min(offset + CHUNK_SIZE, buffer.byteLength);
     const chunk = buffer.slice(offset, end);
-    dataChannel.send(chunk);
+    ch.send(chunk);
     offset = end;
 
     setFileProgress(itemEl, (offset / buffer.byteLength) * 100);
   }
 
-  dataChannel.send(JSON.stringify({ type: 'file-end', fileId }));
+  ch.send(JSON.stringify({ type: 'file-end', fileId }));
   setFileProgress(itemEl, 100, 'Sent');
   logEvent(`"${file.name}" sent successfully`, 'ok');
 }
@@ -2278,6 +2616,7 @@ async function pollStats() {
 // M.  HANG UP AND RESET
 // ──────────────────────────────────────────────────────────────────
 function hangUp() {
+  cleanupPeer();
   stopStatsPolling();
   if (dataChannel) { try { dataChannel.close(); } catch (_) {} dataChannel = null; }
   if (pc)          { try { pc.close();          } catch (_) {} pc = null; }
@@ -2329,13 +2668,20 @@ function hangUp() {
   setConnBadge('', 'Not connected');
   syncMuteButtons();
   logEvent('Connection closed and reset', 'info');
+
+  // Reset room UI
+  document.getElementById('room-create-actions').classList.remove('hidden');
+  document.getElementById('room-waiting').classList.add('hidden');
+  document.getElementById('btn-create-room').disabled = false;
+  document.getElementById('btn-create-room').innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> Create Room';
+  document.getElementById('join-status').textContent = '';
 }
 
 // ──────────────────────────────────────────────────────────────────
 // N.  UI — TABS, STEPS, STATUS
 // ──────────────────────────────────────────────────────────────────
 function switchTab(name) {
-  ['signal','files','log'].forEach(t => {
+  ['signal','chat','files','log'].forEach(t => {
     const tab   = document.getElementById(`tab-${t}`);
     const panel = document.getElementById(`panel-${t}`);
     const isActive = t === name;
@@ -2344,6 +2690,10 @@ function switchTab(name) {
     tab.setAttribute('tabindex', isActive ? '0' : '-1');
     panel.classList.toggle('active', isActive);
   });
+  // Clear chat badge when switching to chat
+  if (name === 'chat') {
+    document.getElementById('tab-chat').classList.remove('has-badge');
+  }
 }
 
 function setConnBadge(state, text) {
