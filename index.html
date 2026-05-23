@@ -1,0 +1,2657 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>WebRTC Direct</title>
+<!--
+  QUICKSTART
+  ──────────
+  1. python -m http.server 8080
+  2. Open http://localhost:8080/webrtc.html in two browser windows
+  3. Window A  →  "Generate Offer"  →  copy the text  →  send to Window B
+  4. Window B  →  paste in Offer field  →  "Generate Answer"  →  copy  →  send back
+  5. Window A  →  paste in Answer field  →  "Connect"
+  Done. You are live.
+
+  ACROSS DEVICES (same network)
+  ──────────────────────────────
+  Find local IP with `ipconfig` (Win) or `ifconfig` (Mac/Linux).
+  Run `python -m http.server 8080` then open http://YOUR_IP:8080/webrtc.html
+  Share offer/answer text via any messaging app.
+
+  ACROSS THE INTERNET
+  ────────────────────
+  Upload as index.html to GitHub Pages (free HTTPS included).
+  Share the URL. Copy/paste offer and answer via chat.
+
+  BROWSER SUPPORT
+  ───────────────
+  Chrome 72+, Firefox 65+, Edge 79+, Safari 14.1+
+  Screen share not available on iOS (browser limitation).
+  Camera and mic require HTTPS except on localhost.
+
+  ARCHITECTURE NOTE
+  ─────────────────
+  We use vanilla ICE (wait for gathering complete) so the entire SDP,
+  including all ICE candidates, fits in one copy-pasteable blob.
+  No server, no Firebase, no API keys. Zero external dependencies.
+-->
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
+<style>
+/* ─────────────────────────────────────────────────────────────────
+   DESIGN TOKENS
+   ───────────────────────────────────────────────────────────────── */
+:root {
+  /* surface */
+  --bg:           #0d0f12;
+  --surface-1:    #13161b;
+  --surface-2:    #1a1e26;
+  --surface-3:    #212630;
+  --surface-4:    #2a3040;
+
+  /* borders */
+  --border-1:     rgba(255,255,255,0.06);
+  --border-2:     rgba(255,255,255,0.10);
+  --border-3:     rgba(255,255,255,0.16);
+
+  /* text */
+  --text-primary:   #f0f2f5;
+  --text-secondary: #8b95a6;
+  --text-tertiary:  #4d5766;
+
+  /* accent */
+  --accent:       #3b82f6;
+  --accent-hover: #5b99ff;
+  --accent-dim:   rgba(59,130,246,0.12);
+  --accent-glow:  rgba(59,130,246,0.25);
+
+  /* status */
+  --green:        #22c55e;
+  --green-dim:    rgba(34,197,94,0.12);
+  --yellow:       #eab308;
+  --yellow-dim:   rgba(234,179,8,0.12);
+  --red:          #ef4444;
+  --red-dim:      rgba(239,68,68,0.12);
+
+  /* type */
+  --font-sans:  'Inter', system-ui, sans-serif;
+  --font-mono:  'IBM Plex Mono', ui-monospace, monospace;
+
+  /* radii */
+  --r-sm:  4px;
+  --r-md:  8px;
+  --r-lg:  12px;
+  --r-xl:  16px;
+  --r-full: 9999px;
+
+  /* motion */
+  --ease:         cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-spring:  cubic-bezier(0.34, 1.56, 0.64, 1);
+  --dur-fast:     120ms;
+  --dur-base:     200ms;
+  --dur-slow:     350ms;
+}
+
+/* ─────────────────────────────────────────────────────────────────
+   RESET
+   ───────────────────────────────────────────────────────────────── */
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  scroll-behavior: smooth;
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow-x: hidden;
+}
+
+/* ─────────────────────────────────────────────────────────────────
+   TOPBAR
+   ───────────────────────────────────────────────────────────────── */
+.topbar {
+  height: 52px;
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 24px;
+  background: var(--surface-1);
+  border-bottom: 1px solid var(--border-1);
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  backdrop-filter: blur(12px);
+}
+
+.wordmark {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.3px;
+  color: var(--text-primary);
+  user-select: none;
+}
+
+.wordmark-icon {
+  width: 28px;
+  height: 28px;
+  background: var(--accent);
+  border-radius: 7px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.wordmark-sub {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-tertiary);
+  letter-spacing: 0;
+}
+
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+/* ─────────────────────────────────────────────────────────────────
+   CONNECTION STATUS BADGE
+   ───────────────────────────────────────────────────────────────── */
+.conn-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--border-2);
+  background: var(--surface-2);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  transition: border-color var(--dur-base) var(--ease),
+              color var(--dur-base) var(--ease);
+}
+
+.conn-badge.is-connected {
+  border-color: rgba(34,197,94,0.3);
+  background: var(--green-dim);
+  color: var(--green);
+}
+
+.conn-badge.is-connecting {
+  border-color: rgba(234,179,8,0.3);
+  background: var(--yellow-dim);
+  color: var(--yellow);
+}
+
+.conn-badge.is-error {
+  border-color: rgba(239,68,68,0.3);
+  background: var(--red-dim);
+  color: var(--red);
+}
+
+.conn-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.conn-badge.is-connecting .conn-dot {
+  animation: blink 1.2s var(--ease) infinite;
+}
+
+@keyframes blink {
+  0%, 100% { opacity: 1; }
+  50%       { opacity: 0.25; }
+}
+
+/* ─────────────────────────────────────────────────────────────────
+   MAIN LAYOUT  (app shell)
+   ───────────────────────────────────────────────────────────────── */
+.app-shell {
+  display: grid;
+  grid-template-columns: 1fr 380px;
+  grid-template-rows: 1fr;
+  flex: 1;
+  min-height: 0;
+  max-height: calc(100vh - 52px);
+}
+
+@media (max-width: 1024px) {
+  .app-shell {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
+    max-height: none;
+  }
+}
+
+/* ─────────────────────────────────────────────────────────────────
+   VIDEO PANE  (left / main)
+   ───────────────────────────────────────────────────────────────── */
+.video-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--border-1);
+  position: relative;
+}
+
+.video-stage {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1px;
+  background: var(--border-1);
+  min-height: 0;
+}
+
+@media (max-width: 640px) {
+  .video-stage { grid-template-columns: 1fr; }
+}
+
+.video-cell {
+  position: relative;
+  background: var(--surface-1);
+  overflow: hidden;
+  min-height: 200px;
+}
+
+.video-cell video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.video-cell-label {
+  position: absolute;
+  bottom: 14px;
+  left: 14px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: rgba(255,255,255,0.75);
+  background: rgba(0,0,0,0.55);
+  backdrop-filter: blur(6px);
+  padding: 3px 8px;
+  border-radius: var(--r-sm);
+  pointer-events: none;
+}
+
+.video-cell-badges {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: flex;
+  gap: 6px;
+}
+
+.video-badge {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  padding: 2px 7px;
+  border-radius: var(--r-sm);
+  background: rgba(0,0,0,0.6);
+  backdrop-filter: blur(6px);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-2);
+}
+
+.video-badge.live {
+  color: var(--red);
+  border-color: rgba(239,68,68,0.4);
+}
+
+/* empty state inside a video cell */
+.video-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: var(--text-tertiary);
+  pointer-events: none;
+  transition: opacity var(--dur-base) var(--ease);
+}
+
+.video-empty svg {
+  opacity: 0.4;
+}
+
+.video-empty p {
+  font-size: 12px;
+}
+
+.video-empty.hidden { opacity: 0; }
+
+/* ─────────────────────────────────────────────────────────────────
+   CONTROL BAR  (below video)
+   ───────────────────────────────────────────────────────────────── */
+.control-bar {
+  height: 64px;
+  min-height: 64px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 20px;
+  background: var(--surface-1);
+  border-top: 1px solid var(--border-1);
+  gap: 12px;
+}
+
+.control-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Icon button */
+.icon-btn {
+  width: 38px;
+  height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border-2);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease),
+    transform var(--dur-fast) var(--ease-spring);
+  outline: none;
+  flex-shrink: 0;
+  position: relative;
+}
+
+.icon-btn:hover {
+  background: var(--surface-3);
+  border-color: var(--border-3);
+  color: var(--text-primary);
+}
+
+.icon-btn:active {
+  transform: scale(0.93);
+}
+
+.icon-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.icon-btn.active {
+  background: var(--accent-dim);
+  border-color: rgba(59,130,246,0.4);
+  color: var(--accent);
+}
+
+.icon-btn.danger {
+  border-color: rgba(239,68,68,0.3);
+  color: var(--red);
+  background: var(--red-dim);
+}
+
+.icon-btn.danger:hover {
+  background: rgba(239,68,68,0.2);
+  border-color: rgba(239,68,68,0.5);
+}
+
+.icon-btn[aria-label] {
+  position: relative;
+}
+
+/* tooltip */
+.icon-btn::after {
+  content: attr(aria-label);
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%) scale(0.9);
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 4px 8px;
+  border-radius: var(--r-sm);
+  background: var(--surface-4);
+  color: var(--text-primary);
+  border: 1px solid var(--border-2);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity var(--dur-fast) var(--ease),
+    transform var(--dur-fast) var(--ease);
+}
+
+.icon-btn:hover::after {
+  opacity: 1;
+  transform: translateX(-50%) scale(1);
+}
+
+/* pill button (text + icon) */
+.pill-btn {
+  height: 38px;
+  padding: 0 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border-2);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease),
+    transform var(--dur-fast) var(--ease-spring),
+    box-shadow var(--dur-fast) var(--ease);
+  outline: none;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.pill-btn:hover {
+  background: var(--surface-3);
+  border-color: var(--border-3);
+  color: var(--text-primary);
+}
+
+.pill-btn:active { transform: scale(0.97); }
+
+.pill-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.pill-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+.pill-btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+.pill-btn.primary:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  box-shadow: 0 0 0 4px var(--accent-glow);
+}
+
+.pill-btn.danger {
+  background: var(--red-dim);
+  border-color: rgba(239,68,68,0.35);
+  color: var(--red);
+}
+
+.pill-btn.danger:hover {
+  background: rgba(239,68,68,0.18);
+  border-color: rgba(239,68,68,0.5);
+}
+
+.divider-v {
+  width: 1px;
+  height: 24px;
+  background: var(--border-2);
+  flex-shrink: 0;
+}
+
+/* ─────────────────────────────────────────────────────────────────
+   RIGHT PANEL  (sidebar)
+   ───────────────────────────────────────────────────────────────── */
+.side-panel {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* tab strip */
+.tab-strip {
+  display: flex;
+  border-bottom: 1px solid var(--border-1);
+  background: var(--surface-1);
+  flex-shrink: 0;
+}
+
+.tab-item {
+  flex: 1;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+  transition:
+    color var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease);
+  user-select: none;
+  outline: none;
+}
+
+.tab-item:hover { color: var(--text-secondary); }
+
+.tab-item.active {
+  color: var(--text-primary);
+  border-bottom-color: var(--accent);
+}
+
+.tab-item:focus-visible { outline: 2px solid var(--accent); }
+
+/* tab panels */
+.tab-panels {
+  flex: 1;
+  overflow: hidden;
+  position: relative;
+}
+
+.tab-panel {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(6px);
+  transition:
+    opacity var(--dur-base) var(--ease),
+    transform var(--dur-base) var(--ease);
+}
+
+.tab-panel.active {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+
+/* scrollbar */
+.tab-panel::-webkit-scrollbar { width: 4px; }
+.tab-panel::-webkit-scrollbar-track { background: transparent; }
+.tab-panel::-webkit-scrollbar-thumb {
+  background: var(--surface-4);
+  border-radius: 2px;
+}
+
+/* ─────────────────────────────────────────────────────────────────
+   SIGNALING PANEL
+   ───────────────────────────────────────────────────────────────── */
+.signaling-panel {
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* progress track */
+.progress-track {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  margin-bottom: 4px;
+}
+
+.progress-step-node {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid var(--border-2);
+  background: var(--surface-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+  transition:
+    border-color var(--dur-base) var(--ease),
+    background var(--dur-base) var(--ease),
+    color var(--dur-base) var(--ease);
+  position: relative;
+  z-index: 1;
+}
+
+.progress-step-node.active {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+  color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-glow);
+}
+
+.progress-step-node.done {
+  border-color: var(--green);
+  background: var(--green-dim);
+  color: var(--green);
+}
+
+.progress-connector {
+  flex: 1;
+  height: 2px;
+  background: var(--border-2);
+  position: relative;
+}
+
+.progress-connector-fill {
+  position: absolute;
+  left: 0; top: 0; bottom: 0;
+  width: 0%;
+  background: var(--green);
+  transition: width var(--dur-slow) var(--ease);
+}
+
+.progress-labels {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 2px;
+  margin-top: 6px;
+}
+
+.progress-label {
+  font-size: 10px;
+  color: var(--text-tertiary);
+  text-align: center;
+  width: 24px;
+  transition: color var(--dur-base) var(--ease);
+}
+
+.progress-label.active { color: var(--accent); }
+.progress-label.done   { color: var(--green); }
+
+/* step card */
+.step-card {
+  border: 1px solid var(--border-1);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  transition:
+    border-color var(--dur-base) var(--ease),
+    opacity var(--dur-base) var(--ease);
+}
+
+.step-card.active  { border-color: rgba(59,130,246,0.25); }
+.step-card.done    { border-color: rgba(34,197,94,0.2);  opacity: 0.75; }
+.step-card.locked  { opacity: 0.4; pointer-events: none; }
+
+.step-card-head {
+  padding: 12px 16px;
+  background: var(--surface-2);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-bottom: 1px solid var(--border-1);
+}
+
+.step-role-tag {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: var(--r-sm);
+  background: var(--surface-3);
+  border: 1px solid var(--border-2);
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.step-card-head .step-num {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1.5px solid var(--border-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+  transition: all var(--dur-base) var(--ease);
+}
+
+.step-card.active .step-num {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.step-card.done .step-num {
+  border-color: var(--green);
+  color: var(--green);
+}
+
+.step-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.step-desc {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  margin-top: 1px;
+}
+
+.step-card-body {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* sdp textarea */
+.sdp-area {
+  width: 100%;
+  background: var(--bg);
+  border: 1px solid var(--border-1);
+  border-radius: var(--r-md);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.6;
+  padding: 10px 12px;
+  resize: none;
+  min-height: 88px;
+  max-height: 140px;
+  overflow-y: auto;
+  transition: border-color var(--dur-fast) var(--ease);
+  display: block;
+}
+
+.sdp-area:focus {
+  outline: none;
+  border-color: rgba(59,130,246,0.4);
+}
+
+.sdp-area::placeholder {
+  color: var(--text-tertiary);
+  font-family: var(--font-sans);
+  font-size: 11px;
+}
+
+.sdp-area[readonly] {
+  cursor: default;
+  color: var(--text-tertiary);
+}
+
+/* step buttons */
+.step-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.step-actions .pill-btn {
+  flex: 1;
+  justify-content: center;
+  font-size: 12px;
+  height: 34px;
+}
+
+/* inline status inside step */
+.step-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  padding: 6px 10px;
+  background: var(--surface-2);
+  border-radius: var(--r-md);
+  border: 1px solid var(--border-1);
+}
+
+.step-status svg { flex-shrink: 0; }
+
+/* end call row */
+.end-row {
+  padding: 16px 20px;
+  border-top: 1px solid var(--border-1);
+  flex-shrink: 0;
+}
+
+.end-row .pill-btn {
+  width: 100%;
+  justify-content: center;
+  height: 40px;
+}
+
+/* ─────────────────────────────────────────────────────────────────
+   FILES PANEL
+   ───────────────────────────────────────────────────────────────── */
+.files-panel {
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.drop-zone {
+  border: 1.5px dashed var(--border-2);
+  border-radius: var(--r-lg);
+  padding: 32px 20px;
+  text-align: center;
+  cursor: pointer;
+  transition:
+    border-color var(--dur-base) var(--ease),
+    background var(--dur-base) var(--ease);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-tertiary);
+  outline: none;
+}
+
+.drop-zone:hover,
+.drop-zone.drag-over {
+  border-color: rgba(59,130,246,0.5);
+  background: var(--accent-dim);
+  color: var(--text-secondary);
+}
+
+.drop-zone:focus-visible {
+  outline: 2px solid var(--accent);
+  border-color: var(--accent);
+}
+
+.drop-zone svg { opacity: 0.5; }
+
+.drop-zone-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.drop-zone-sub {
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.drop-zone-btn {
+  margin-top: 4px;
+  padding: 5px 14px;
+  border-radius: var(--r-full);
+  background: var(--surface-3);
+  border: 1px solid var(--border-2);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  font-family: var(--font-sans);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease);
+  outline: none;
+}
+
+.drop-zone:hover .drop-zone-btn,
+.drop-zone.drag-over .drop-zone-btn {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+#file-input { display: none; }
+
+.file-list-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-tertiary);
+}
+
+.file-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.file-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-1);
+  border-radius: var(--r-md);
+  transition: border-color var(--dur-fast) var(--ease);
+}
+
+.file-item.done { border-color: rgba(34,197,94,0.2); }
+
+.file-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--r-sm);
+  background: var(--surface-3);
+  border: 1px solid var(--border-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+}
+
+.file-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.file-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.file-info-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 3px;
+}
+
+.file-size-text {
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.file-status-text {
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.file-progress-wrap {
+  margin-top: 7px;
+  height: 3px;
+  background: var(--surface-4);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.file-progress-bar {
+  height: 100%;
+  width: 0%;
+  background: var(--accent);
+  border-radius: 2px;
+  transition: width 80ms linear;
+}
+
+.file-progress-bar.complete { background: var(--green); }
+
+.file-dl-link {
+  display: inline-block;
+  margin-top: 7px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+  text-decoration: none;
+  letter-spacing: 0.02em;
+}
+
+.file-dl-link:hover { text-decoration: underline; }
+
+.channel-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.channel-pill {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 9px;
+  border-radius: var(--r-full);
+  background: var(--surface-3);
+  border: 1px solid var(--border-2);
+  color: var(--text-tertiary);
+  transition: all var(--dur-base) var(--ease);
+}
+
+.channel-pill.open {
+  background: var(--green-dim);
+  border-color: rgba(34,197,94,0.3);
+  color: var(--green);
+}
+
+/* ─────────────────────────────────────────────────────────────────
+   LOG PANEL
+   ───────────────────────────────────────────────────────────────── */
+.log-panel {
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+}
+
+.log-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+}
+
+.log-toolbar-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-tertiary);
+}
+
+.log-clear-btn {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-family: var(--font-sans);
+  padding: 2px 6px;
+  border-radius: var(--r-sm);
+  transition: color var(--dur-fast) var(--ease);
+}
+
+.log-clear-btn:hover { color: var(--text-secondary); }
+
+.log-scroller {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+}
+
+.log-scroller::-webkit-scrollbar { width: 3px; }
+.log-scroller::-webkit-scrollbar-thumb {
+  background: var(--surface-4);
+  border-radius: 2px;
+}
+
+.log-entry {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.6;
+  padding: 1px 0;
+}
+
+.log-time {
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+  font-size: 10px;
+}
+
+.log-level {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  min-width: 30px;
+}
+
+.log-msg { color: var(--text-secondary); }
+
+.log-entry.ok    .log-level { color: var(--green); }
+.log-entry.warn  .log-level { color: var(--yellow); }
+.log-entry.error .log-level { color: var(--red); }
+.log-entry.info  .log-level { color: var(--text-tertiary); }
+
+.log-entry.ok    .log-msg { color: var(--text-primary); }
+.log-entry.error .log-msg { color: var(--red); }
+.log-entry.warn  .log-msg { color: var(--yellow); }
+
+/* ─────────────────────────────────────────────────────────────────
+   STATS BAR  (below video, above controls)
+   ───────────────────────────────────────────────────────────────── */
+.stats-bar {
+  height: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 0 20px;
+  background: var(--surface-1);
+  border-top: 1px solid var(--border-1);
+  transition: height var(--dur-slow) var(--ease);
+}
+
+.stats-bar.visible { height: 36px; }
+
+.stat-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.stat-value {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.stat-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--border-2);
+  flex-shrink: 0;
+}
+
+/* ─────────────────────────────────────────────────────────────────
+   NOTIFICATION TOAST
+   ───────────────────────────────────────────────────────────────── */
+.toast-container {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 999;
+  pointer-events: none;
+}
+
+.toast {
+  padding: 10px 18px;
+  border-radius: var(--r-lg);
+  background: var(--surface-3);
+  border: 1px solid var(--border-3);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+  animation: toast-in var(--dur-slow) var(--ease-spring) forwards;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  white-space: nowrap;
+  pointer-events: auto;
+}
+
+.toast.fade-out {
+  animation: toast-out var(--dur-slow) var(--ease) forwards;
+}
+
+.toast-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.toast.ok    .toast-dot { background: var(--green); }
+.toast.error .toast-dot { background: var(--red); }
+.toast.info  .toast-dot { background: var(--accent); }
+.toast.warn  .toast-dot { background: var(--yellow); }
+
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(16px) scale(0.92); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes toast-out {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to   { opacity: 0; transform: translateY(-8px) scale(0.95); }
+}
+
+/* ─────────────────────────────────────────────────────────────────
+   MISC UTILITIES
+   ───────────────────────────────────────────────────────────────── */
+.sr-only {
+  position: absolute;
+  width: 1px; height: 1px;
+  padding: 0; margin: -1px;
+  overflow: hidden;
+  clip: rect(0,0,0,0);
+  border: 0;
+}
+
+.hidden { display: none !important; }
+
+/* spin animation for loader states */
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+.spinning { animation: spin 1s linear infinite; }
+
+/* copy flash */
+@keyframes copy-flash {
+  0%   { background: rgba(59,130,246,0.25); }
+  100% { background: transparent; }
+}
+
+.copy-flash { animation: copy-flash 0.5s var(--ease) forwards; }
+
+/* focus ring visible on keyboard nav only */
+:focus { outline: none; }
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+</style>
+</head>
+<body>
+
+<!-- TOPBAR -->
+<header class="topbar" role="banner">
+  <div class="wordmark" role="heading" aria-level="1">
+    <div class="wordmark-icon" aria-hidden="true">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M15 10l4.553-2.276A1 1 0 0121 8.723v6.554a1 1 0 01-1.447.894L15 14v-4z"/>
+        <rect x="3" y="6" width="12" height="12" rx="2"/>
+      </svg>
+    </div>
+    <div>
+      <div>WebRTC Direct</div>
+      <div class="wordmark-sub">Peer-to-peer · No server</div>
+    </div>
+  </div>
+  <div class="topbar-right">
+    <div class="conn-badge" id="conn-badge" role="status" aria-live="polite">
+      <span class="conn-dot" aria-hidden="true"></span>
+      <span id="conn-text">Not connected</span>
+    </div>
+  </div>
+</header>
+
+<!-- APP SHELL -->
+<div class="app-shell">
+
+  <!-- VIDEO PANE -->
+  <div class="video-pane">
+    <div class="video-stage">
+
+      <!-- Local video -->
+      <div class="video-cell" id="local-cell">
+        <video id="local-video" autoplay muted playsinline aria-label="Your local video"></video>
+        <div class="video-cell-label">You</div>
+        <div class="video-empty" id="local-empty" aria-label="Local video not started">
+          <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M15 10l4.553-2.276A1 1 0 0121 8.723v6.554a1 1 0 01-1.447.894L15 14v-4z"/>
+            <rect x="3" y="6" width="12" height="12" rx="2"/>
+          </svg>
+          <p>Camera not started</p>
+        </div>
+      </div>
+
+      <!-- Remote video -->
+      <div class="video-cell" id="remote-cell">
+        <video id="remote-video" autoplay playsinline aria-label="Remote peer video"></video>
+        <div class="video-cell-label">Remote</div>
+        <div class="video-cell-badges">
+          <span class="video-badge" id="codec-badge" aria-label="Video codec"></span>
+          <span class="video-badge" id="type-badge" aria-label="Connection type"></span>
+        </div>
+        <div class="video-empty" id="remote-empty" aria-label="Waiting for remote peer">
+          <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/>
+            <circle cx="9" cy="7" r="4"/>
+            <path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/>
+          </svg>
+          <p>Waiting for remote peer</p>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- Stats bar (shown when connected) -->
+    <div class="stats-bar" id="stats-bar" role="region" aria-label="Connection statistics">
+      <div class="stat-item">
+        <span>RTT</span>
+        <span class="stat-value" id="stat-rtt">—</span>
+        <span>ms</span>
+      </div>
+      <div class="stat-sep"></div>
+      <div class="stat-item">
+        <span>Video</span>
+        <span class="stat-value" id="stat-video-br">—</span>
+        <span>kbps</span>
+      </div>
+      <div class="stat-sep"></div>
+      <div class="stat-item">
+        <span>Audio</span>
+        <span class="stat-value" id="stat-audio-br">—</span>
+        <span>kbps</span>
+      </div>
+      <div class="stat-sep"></div>
+      <div class="stat-item">
+        <span>Loss</span>
+        <span class="stat-value" id="stat-loss">—</span>
+        <span>%</span>
+      </div>
+      <div class="stat-sep"></div>
+      <div class="stat-item">
+        <span>Path</span>
+        <span class="stat-value" id="stat-path">—</span>
+      </div>
+    </div>
+
+    <!-- Control bar -->
+    <div class="control-bar" role="toolbar" aria-label="Media controls">
+      <div class="control-group">
+        <button class="icon-btn" id="btn-cam" aria-label="Toggle camera" aria-pressed="false" onclick="toggleTrack('video')">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M15 10l4.553-2.276A1 1 0 0121 8.723v6.554a1 1 0 01-1.447.894L15 14v-4z"/>
+            <rect x="3" y="6" width="12" height="12" rx="2"/>
+          </svg>
+        </button>
+        <button class="icon-btn" id="btn-mic" aria-label="Toggle microphone" aria-pressed="false" onclick="toggleTrack('audio')">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/>
+            <path d="M19 10v2a7 7 0 01-14 0v-2"/>
+            <line x1="12" y1="19" x2="12" y2="23"/>
+            <line x1="8" y1="23" x2="16" y2="23"/>
+          </svg>
+        </button>
+        <div class="divider-v" aria-hidden="true"></div>
+        <button class="pill-btn" id="btn-camera-start" aria-label="Start camera and microphone" onclick="startMedia('camera')">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M20.188 10.934l-1.368 2.374m0 0a7.003 7.003 0 01-13.64 0m0 0L3.812 10.934"/>
+          </svg>
+          Camera
+        </button>
+        <button class="pill-btn" id="btn-screen-start" aria-label="Share your screen" onclick="startMedia('screen')">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2" y="3" width="20" height="14" rx="2"/>
+            <path d="M8 21h8M12 17v4"/>
+          </svg>
+          Screen
+        </button>
+        <button class="pill-btn hidden" id="btn-stop-media" aria-label="Stop media" onclick="stopMedia()">
+          Stop
+        </button>
+      </div>
+
+      <div class="control-group">
+        <button class="pill-btn danger" id="btn-hangup" aria-label="End call and reset connection" onclick="hangUp()">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M10.68 13.31a16 16 0 003.01 3.01l2.5-2.5a1 1 0 011.09-.21c1.21.46 2.52.71 3.88.71a1 1 0 011 1V20a1 1 0 01-1 1A16.37 16.37 0 012 5a1 1 0 011-1h3.5a1 1 0 011 1c0 1.37.25 2.68.71 3.88a1 1 0 01-.21 1.09l-2.5 2.5z"/>
+            <line x1="1" y1="1" x2="23" y2="23"/>
+          </svg>
+          End Call
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- SIDE PANEL -->
+  <div class="side-panel">
+
+    <!-- Tab strip -->
+    <div class="tab-strip" role="tablist" aria-label="Panel tabs">
+      <div class="tab-item active" role="tab" id="tab-signal" aria-selected="true" aria-controls="panel-signal" tabindex="0" onclick="switchTab('signal')">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9"/>
+          <path d="M13.73 21a2 2 0 01-3.46 0"/>
+        </svg>
+        Connect
+      </div>
+      <div class="tab-item" role="tab" id="tab-files" aria-selected="false" aria-controls="panel-files" tabindex="-1" onclick="switchTab('files')">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/>
+          <polyline points="14 2 14 8 20 8"/>
+        </svg>
+        Files
+      </div>
+      <div class="tab-item" role="tab" id="tab-log" aria-selected="false" aria-controls="panel-log" tabindex="-1" onclick="switchTab('log')">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+        </svg>
+        Log
+      </div>
+    </div>
+
+    <!-- Tab panels -->
+    <div class="tab-panels">
+
+      <!-- SIGNALING PANEL -->
+      <div class="tab-panel active" role="tabpanel" id="panel-signal" aria-labelledby="tab-signal">
+        <div class="signaling-panel">
+
+          <!-- Progress track -->
+          <div role="group" aria-label="Connection progress">
+            <div class="progress-track" aria-hidden="true">
+              <div class="progress-step-node active" id="prog-node-1">1</div>
+              <div class="progress-connector">
+                <div class="progress-connector-fill" id="prog-fill-1"></div>
+              </div>
+              <div class="progress-step-node" id="prog-node-2">2</div>
+              <div class="progress-connector">
+                <div class="progress-connector-fill" id="prog-fill-2"></div>
+              </div>
+              <div class="progress-step-node" id="prog-node-3">3</div>
+            </div>
+            <div class="progress-labels" aria-hidden="true">
+              <span class="progress-label active" id="prog-label-1">Offer</span>
+              <span class="progress-label" id="prog-label-2">Answer</span>
+              <span class="progress-label" id="prog-label-3">Connect</span>
+            </div>
+          </div>
+
+          <!-- STEP 1: Generate Offer -->
+          <div class="step-card active" id="step-1" role="region" aria-label="Step 1: Generate Offer">
+            <div class="step-card-head">
+              <div class="step-num" aria-hidden="true">1</div>
+              <div>
+                <div class="step-title">Generate Offer</div>
+                <div class="step-desc">Caller creates the connection offer</div>
+              </div>
+              <span class="step-role-tag">Caller</span>
+            </div>
+            <div class="step-card-body">
+              <button class="pill-btn primary" id="btn-gen-offer" onclick="createOffer()">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="10"/>
+                  <polyline points="12 6 12 12 16 14"/>
+                </svg>
+                Generate Offer
+              </button>
+              <label class="sr-only" for="local-offer">Your offer SDP</label>
+              <textarea
+                class="sdp-area"
+                id="local-offer"
+                readonly
+                rows="4"
+                placeholder="Your offer will appear here. Copy it and send it to the other person."
+                aria-live="polite"
+              ></textarea>
+              <div class="step-actions">
+                <button class="pill-btn" id="btn-copy-offer" onclick="copyField('local-offer', this)" disabled>
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="9" y="9" width="13" height="13" rx="2"/>
+                    <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/>
+                  </svg>
+                  Copy Offer
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- STEP 2: Receive and Answer -->
+          <div class="step-card locked" id="step-2" role="region" aria-label="Step 2: Paste Offer and Generate Answer">
+            <div class="step-card-head">
+              <div class="step-num" aria-hidden="true">2</div>
+              <div>
+                <div class="step-title">Paste Offer, Generate Answer</div>
+                <div class="step-desc">Receiver pastes the offer and responds</div>
+              </div>
+              <span class="step-role-tag">Receiver</span>
+            </div>
+            <div class="step-card-body">
+              <label class="sr-only" for="remote-offer">Paste offer from caller</label>
+              <textarea
+                class="sdp-area"
+                id="remote-offer"
+                rows="4"
+                placeholder="Paste the offer you received from the caller here..."
+              ></textarea>
+              <button class="pill-btn primary" id="btn-gen-answer" onclick="createAnswer()">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M9 12l2 2 4-4"/>
+                  <circle cx="12" cy="12" r="10"/>
+                </svg>
+                Generate Answer
+              </button>
+              <label class="sr-only" for="local-answer">Your answer SDP</label>
+              <textarea
+                class="sdp-area"
+                id="local-answer"
+                readonly
+                rows="4"
+                placeholder="Your answer will appear here after generating."
+                aria-live="polite"
+              ></textarea>
+              <div class="step-actions">
+                <button class="pill-btn" id="btn-copy-answer" onclick="copyField('local-answer', this)" disabled>
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="9" y="9" width="13" height="13" rx="2"/>
+                    <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/>
+                  </svg>
+                  Copy Answer
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- STEP 3: Complete Connection -->
+          <div class="step-card locked" id="step-3" role="region" aria-label="Step 3: Complete connection">
+            <div class="step-card-head">
+              <div class="step-num" aria-hidden="true">3</div>
+              <div>
+                <div class="step-title">Paste Answer, Connect</div>
+                <div class="step-desc">Caller pastes the answer to connect</div>
+              </div>
+              <span class="step-role-tag">Caller</span>
+            </div>
+            <div class="step-card-body">
+              <label class="sr-only" for="remote-answer">Paste answer from receiver</label>
+              <textarea
+                class="sdp-area"
+                id="remote-answer"
+                rows="4"
+                placeholder="Paste the answer you received back from the receiver here..."
+              ></textarea>
+              <button class="pill-btn primary" id="btn-connect" onclick="completeConnection()">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M5 12h14M12 5l7 7-7 7"/>
+                </svg>
+                Connect
+              </button>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- End call row -->
+        <div class="end-row">
+          <button class="pill-btn danger" onclick="hangUp()">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M10.68 13.31a16 16 0 003.01 3.01l2.5-2.5a1 1 0 011.09-.21c1.21.46 2.52.71 3.88.71a1 1 0 011 1V20a1 1 0 01-1 1A16.37 16.37 0 012 5a1 1 0 011-1h3.5a1 1 0 011 1c0 1.37.25 2.68.71 3.88a1 1 0 01-.21 1.09l-2.5 2.5z"/>
+              <line x1="1" y1="1" x2="23" y2="23"/>
+            </svg>
+            Hang Up and Reset
+          </button>
+        </div>
+      </div>
+
+      <!-- FILES PANEL -->
+      <div class="tab-panel" role="tabpanel" id="panel-files" aria-labelledby="tab-files">
+        <div class="files-panel">
+
+          <div class="channel-status-row">
+            <span>Data channel</span>
+            <span class="channel-pill" id="channel-pill">Closed</span>
+          </div>
+
+          <div
+            class="drop-zone"
+            id="drop-zone"
+            role="button"
+            tabindex="0"
+            aria-label="Drop files here or click to select files to send"
+            onclick="document.getElementById('file-input').click()"
+            onkeydown="if(event.key==='Enter'||event.key===' ')document.getElementById('file-input').click()"
+            ondragover="handleDragOver(event)"
+            ondragleave="handleDragLeave(event)"
+            ondrop="handleDrop(event)"
+          >
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
+              <polyline points="17 8 12 3 7 8"/>
+              <line x1="12" y1="3" x2="12" y2="15"/>
+            </svg>
+            <div class="drop-zone-title">Drop files to send</div>
+            <div class="drop-zone-sub">Any file type. No size limit. Chunked transfer.</div>
+            <button class="drop-zone-btn" tabindex="-1" aria-hidden="true">Browse files</button>
+          </div>
+          <input type="file" id="file-input" multiple aria-hidden="true" onchange="sendFiles(this.files)" />
+
+          <div id="file-list-wrap" class="hidden">
+            <div class="file-list-label">Transfers</div>
+            <div class="file-list" id="file-list" aria-live="polite" aria-label="File transfers"></div>
+          </div>
+
+        </div>
+      </div>
+
+      <!-- LOG PANEL -->
+      <div class="tab-panel" role="tabpanel" id="panel-log" aria-labelledby="tab-log">
+        <div class="log-panel">
+          <div class="log-toolbar">
+            <span class="log-toolbar-label">Event log</span>
+            <button class="log-clear-btn" onclick="clearLog()" aria-label="Clear log">Clear</button>
+          </div>
+          <div class="log-scroller" id="log" role="log" aria-live="polite" aria-label="Connection events"></div>
+        </div>
+      </div>
+
+    </div><!-- /tab-panels -->
+  </div><!-- /side-panel -->
+
+</div><!-- /app-shell -->
+
+<!-- Toast container -->
+<div class="toast-container" id="toast-container" aria-live="assertive" aria-atomic="true"></div>
+
+<script>
+/*
+  ══════════════════════════════════════════════════════════════════
+  WebRTC DIRECT  —  JavaScript
+  ══════════════════════════════════════════════════════════════════
+
+  SECTIONS
+  ─────────
+  A.  ICE / STUN configuration
+  B.  Global state
+  C.  RTCPeerConnection lifecycle
+  D.  Media (camera, mic, screen share)
+  E.  Offer creation (caller)
+  F.  Answer creation (receiver)
+  G.  Connection completion (caller)
+  H.  ICE gathering helper
+  I.  Data channel setup
+  J.  File transfer — send
+  K.  File transfer — receive
+  L.  Live stats polling
+  M.  Hang up and reset
+  N.  UI — tabs, steps, status
+  O.  UI — toast notifications
+  P.  UI — log
+  Q.  UI — copy fields
+  R.  UI — file items
+  S.  Drag and drop
+  T.  Initialisation
+
+  WHY VANILLA ICE
+  ────────────────
+  We wait for iceGatheringState === 'complete' before exposing the SDP
+  so the entire blob (including all network candidates) can be copy-pasted
+  in one action. Trickle ICE would require forwarding each additional
+  candidate message separately, which is impractical for manual signaling.
+
+  FILE TRANSFER PROTOCOL
+  ──────────────────────
+  1. Sender sends JSON  →  { type:"file-start", fileId, name, size, mime }
+  2. Sender sends binary  →  ArrayBuffer chunks (CHUNK_SIZE bytes each)
+  3. Sender sends JSON  →  { type:"file-end", fileId }
+  4. Receiver reassembles chunks into Blob and offers download link.
+  Back-pressure is handled via bufferedAmount checks.
+*/
+
+// ──────────────────────────────────────────────────────────────────
+// A.  ICE / STUN CONFIGURATION
+// ──────────────────────────────────────────────────────────────────
+const ICE_CONFIG = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
+    /*
+      Add TURN server here for corporate firewalls / symmetric NAT:
+      { urls:'turn:YOUR_HOST:3478', username:'USER', credential:'PASS' }
+    */
+  ],
+  iceCandidatePoolSize: 10,
+};
+
+// ──────────────────────────────────────────────────────────────────
+// B.  GLOBAL STATE
+// ──────────────────────────────────────────────────────────────────
+let pc            = null;
+let localStream   = null;
+let dataChannel   = null;
+let statsTimer    = null;
+let prevStats     = {};      // for calculating per-second rates
+
+const CHUNK_SIZE  = 16384;   // 16 KB — works across all browsers
+let _fileIdSeed   = 0;
+let _sendQueue    = Promise.resolve();
+
+// in-flight receive state
+let _rx = null; // { fileId, name, size, mime, chunks, received, itemEl }
+
+// ──────────────────────────────────────────────────────────────────
+// C.  RTCPeerConnection LIFECYCLE
+// ──────────────────────────────────────────────────────────────────
+function buildPeerConnection() {
+  pc = new RTCPeerConnection(ICE_CONFIG);
+  logEvent('Peer connection initialised', 'info');
+
+  // ICE candidate — logged only; SDP already includes candidates
+  // when vanilla ICE gathering is complete
+  pc.onicecandidate = ({ candidate }) => {
+    if (candidate) {
+      logEvent(`ICE candidate gathered: ${candidate.type} / ${candidate.protocol}`, 'info');
+    } else {
+      logEvent('ICE gathering complete', 'ok');
+    }
+  };
+
+  pc.onicegatheringstatechange = () =>
+    logEvent(`ICE gathering: ${pc.iceGatheringState}`, 'info');
+
+  pc.oniceconnectionstatechange = () => {
+    const s = pc.iceConnectionState;
+    logEvent(`ICE connection: ${s}`, s === 'connected' || s === 'completed' ? 'ok'
+                                     : s === 'failed'   ? 'error'
+                                     : 'info');
+    applyIceStateToUI(s);
+  };
+
+  pc.onconnectionstatechange = () => {
+    const s = pc.connectionState;
+    logEvent(`Connection state: ${s}`, s === 'connected' ? 'ok' : s === 'failed' ? 'error' : 'info');
+    if (s === 'connected') {
+      setConnBadge('connected', 'Connected');
+      document.getElementById('stats-bar').classList.add('visible');
+      startStatsPolling();
+      toast('Connection established', 'ok');
+    }
+    if (s === 'failed') {
+      setConnBadge('error', 'Connection failed');
+      toast('Connection failed — check log for details', 'error');
+    }
+    if (s === 'disconnected') {
+      setConnBadge('connecting', 'Reconnecting...');
+    }
+  };
+
+  // Remote media arrives — attach to video element
+  pc.ontrack = ({ track, streams }) => {
+    logEvent(`Remote ${track.kind} track received`, 'ok');
+    const rv = document.getElementById('remote-video');
+    if (streams[0] && rv.srcObject !== streams[0]) {
+      rv.srcObject = streams[0];
+      document.getElementById('remote-empty').classList.add('hidden');
+    }
+  };
+
+  // Receiver gets the data channel created by the caller
+  pc.ondatachannel = ({ channel }) => {
+    initDataChannel(channel);
+    logEvent('Data channel received from remote peer', 'ok');
+  };
+
+  // Attach existing local tracks (if media started before signaling)
+  if (localStream) {
+    localStream.getTracks().forEach(t => pc.addTrack(t, localStream));
+    logEvent('Pre-existing local tracks added to peer connection', 'info');
+  }
+}
+
+// ──────────────────────────────────────────────────────────────────
+// D.  MEDIA
+// ──────────────────────────────────────────────────────────────────
+async function startMedia(type) {
+  try {
+    stopMedia();
+
+    if (type === 'camera') {
+      localStream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+      logEvent('Camera and microphone started', 'ok');
+
+    } else if (type === 'screen') {
+      /*
+        getDisplayMedia presents the browser's source picker.
+        Must be called from a user gesture. Requires HTTPS or localhost.
+        Not available on iOS (browser limitation).
+      */
+      localStream = await navigator.mediaDevices.getDisplayMedia({
+        video: { displaySurface: 'monitor', frameRate: { ideal: 30 }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+        audio: true,
+      });
+      localStream.getVideoTracks()[0].addEventListener('ended', () => {
+        logEvent('Screen share stopped by user', 'warn');
+        stopMedia();
+      });
+      logEvent('Screen share started', 'ok');
+    }
+
+    const lv = document.getElementById('local-video');
+    lv.srcObject = localStream;
+    document.getElementById('local-empty').classList.add('hidden');
+
+    // If a peer connection exists, replace or add tracks immediately
+    if (pc) {
+      const senders = pc.getSenders();
+      localStream.getTracks().forEach(track => {
+        const existing = senders.find(s => s.track && s.track.kind === track.kind);
+        if (existing) {
+          existing.replaceTrack(track);
+          logEvent(`Replaced ${track.kind} track on live connection`, 'info');
+        } else {
+          pc.addTrack(track, localStream);
+          logEvent(`Added ${track.kind} track to peer connection`, 'info');
+        }
+      });
+    }
+
+    document.getElementById('btn-stop-media').classList.remove('hidden');
+    document.getElementById('btn-camera-start').classList.add('hidden');
+    document.getElementById('btn-screen-start').classList.add('hidden');
+
+    // Sync mute button state
+    syncMuteButtons();
+
+  } catch (err) {
+    const messages = {
+      NotAllowedError:    'Permission denied — allow camera/mic access in browser settings',
+      NotFoundError:      'No camera or microphone found on this device',
+      NotSupportedError:  'Screen share requires HTTPS or localhost',
+      NotReadableError:   'Camera is in use by another application',
+    };
+    const msg = messages[err.name] || `${err.name}: ${err.message}`;
+    logEvent(msg, 'error');
+    toast(msg, 'error');
+  }
+}
+
+function stopMedia() {
+  if (!localStream) return;
+  localStream.getTracks().forEach(t => t.stop());
+  localStream = null;
+
+  const lv = document.getElementById('local-video');
+  lv.srcObject = null;
+  document.getElementById('local-empty').classList.remove('hidden');
+  document.getElementById('btn-stop-media').classList.add('hidden');
+  document.getElementById('btn-camera-start').classList.remove('hidden');
+  document.getElementById('btn-screen-start').classList.remove('hidden');
+  syncMuteButtons();
+}
+
+function toggleTrack(kind) {
+  if (!localStream) return;
+  const tracks = localStream.getTracks().filter(t => t.kind === kind);
+  if (!tracks.length) return;
+
+  const nowEnabled = !tracks[0].enabled;
+  tracks.forEach(t => { t.enabled = nowEnabled; });
+
+  const btnId = kind === 'video' ? 'btn-cam' : 'btn-mic';
+  const btn = document.getElementById(btnId);
+
+  if (nowEnabled) {
+    btn.classList.remove('active');
+    btn.setAttribute('aria-pressed', 'false');
+  } else {
+    btn.classList.add('active');
+    btn.setAttribute('aria-pressed', 'true');
+  }
+  logEvent(`${kind} ${nowEnabled ? 'enabled' : 'muted'}`, 'info');
+}
+
+function syncMuteButtons() {
+  ['video','audio'].forEach(kind => {
+    const btnId = kind === 'video' ? 'btn-cam' : 'btn-mic';
+    const btn = document.getElementById(btnId);
+    const hasTracks = localStream && localStream.getTracks().some(t => t.kind === kind);
+    btn.disabled = !hasTracks;
+    btn.classList.remove('active');
+    btn.setAttribute('aria-pressed', 'false');
+  });
+}
+
+// ──────────────────────────────────────────────────────────────────
+// E.  OFFER CREATION  (caller)
+// ──────────────────────────────────────────────────────────────────
+async function createOffer() {
+  try {
+    buildPeerConnection();
+
+    /*
+      Create data channel BEFORE createOffer so the SDP contains
+      the SCTP data channel descriptor. The receiver's ondatachannel
+      fires automatically when they call setRemoteDescription.
+    */
+    dataChannel = pc.createDataChannel('files', { ordered: true });
+    initDataChannel(dataChannel);
+    logEvent('Data channel created', 'info');
+
+    setConnBadge('connecting', 'Gathering candidates...');
+    setStepState(1, 'active');
+    const btn = document.getElementById('btn-gen-offer');
+    btn.disabled = true;
+    btn.innerHTML = renderSpinner() + 'Gathering...';
+
+    const offer = await pc.createOffer({
+      offerToReceiveAudio: true,
+      offerToReceiveVideo: true,
+    });
+    await pc.setLocalDescription(offer);
+    logEvent('Offer created. Waiting for ICE gathering...', 'info');
+
+    await waitForIceComplete(pc);
+
+    const blob = JSON.stringify(pc.localDescription);
+    document.getElementById('local-offer').value = blob;
+    document.getElementById('btn-copy-offer').disabled = false;
+
+    btn.disabled = false;
+    btn.innerHTML = renderCheckIcon() + 'Offer ready';
+
+    setStepState(2, 'active');
+    logEvent(`Offer ready (${(blob.length / 1024).toFixed(1)} KB). Copy and send to the other person.`, 'ok');
+    toast('Offer generated. Copy it and send to the other person.', 'info');
+
+  } catch (err) {
+    logEvent(`createOffer failed: ${err.message}`, 'error');
+    toast('Failed to generate offer — see log', 'error');
+    const btn = document.getElementById('btn-gen-offer');
+    btn.disabled = false;
+    btn.innerHTML = 'Retry';
+  }
+}
+
+// ──────────────────────────────────────────────────────────────────
+// F.  ANSWER CREATION  (receiver)
+// ──────────────────────────────────────────────────────────────────
+async function createAnswer() {
+  const raw = document.getElementById('remote-offer').value.trim();
+  if (!raw) { toast('Paste the offer SDP first', 'warn'); return; }
+
+  let parsed;
+  try { parsed = JSON.parse(raw); }
+  catch { toast('Invalid SDP — paste the full offer text', 'error'); return; }
+
+  try {
+    buildPeerConnection();
+    setConnBadge('connecting', 'Creating answer...');
+
+    const btn = document.getElementById('btn-gen-answer');
+    btn.disabled = true;
+    btn.innerHTML = renderSpinner() + 'Generating...';
+
+    await pc.setRemoteDescription(new RTCSessionDescription(parsed));
+    logEvent('Remote offer set', 'ok');
+
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    logEvent('Answer created. Waiting for ICE gathering...', 'info');
+
+    await waitForIceComplete(pc);
+
+    const blob = JSON.stringify(pc.localDescription);
+    document.getElementById('local-answer').value = blob;
+    document.getElementById('btn-copy-answer').disabled = false;
+
+    btn.disabled = false;
+    btn.innerHTML = renderCheckIcon() + 'Answer ready';
+
+    setStepState(3, 'active');
+    logEvent(`Answer ready (${(blob.length / 1024).toFixed(1)} KB). Copy and send back to the caller.`, 'ok');
+    toast('Answer generated. Copy it and send back to the caller.', 'info');
+
+  } catch (err) {
+    logEvent(`createAnswer failed: ${err.message}`, 'error');
+    toast('Failed to generate answer — see log', 'error');
+    const btn = document.getElementById('btn-gen-answer');
+    btn.disabled = false;
+    btn.innerHTML = 'Retry';
+  }
+}
+
+// ──────────────────────────────────────────────────────────────────
+// G.  CONNECTION COMPLETION  (caller)
+// ──────────────────────────────────────────────────────────────────
+async function completeConnection() {
+  const raw = document.getElementById('remote-answer').value.trim();
+  if (!raw) { toast('Paste the answer SDP first', 'warn'); return; }
+
+  let parsed;
+  try { parsed = JSON.parse(raw); }
+  catch { toast('Invalid SDP — paste the full answer text', 'error'); return; }
+
+  try {
+    const btn = document.getElementById('btn-connect');
+    btn.disabled = true;
+    btn.innerHTML = renderSpinner() + 'Connecting...';
+
+    await pc.setRemoteDescription(new RTCSessionDescription(parsed));
+    logEvent('Remote answer set. ICE connectivity checks starting...', 'ok');
+    toast('Connecting... ICE checks in progress', 'info');
+
+  } catch (err) {
+    logEvent(`completeConnection failed: ${err.message}`, 'error');
+    toast('Failed to connect — see log', 'error');
+    const btn = document.getElementById('btn-connect');
+    btn.disabled = false;
+    btn.innerHTML = 'Connect';
+  }
+}
+
+// ──────────────────────────────────────────────────────────────────
+// H.  ICE GATHERING HELPER
+// ──────────────────────────────────────────────────────────────────
+function waitForIceComplete(peerConn) {
+  return new Promise(resolve => {
+    if (peerConn.iceGatheringState === 'complete') { resolve(); return; }
+
+    const timeout = setTimeout(() => {
+      logEvent('ICE gathering timed out — using candidates gathered so far', 'warn');
+      peerConn.removeEventListener('icegatheringstatechange', check);
+      resolve();
+    }, 10000);
+
+    function check() {
+      if (peerConn.iceGatheringState === 'complete') {
+        clearTimeout(timeout);
+        peerConn.removeEventListener('icegatheringstatechange', check);
+        resolve();
+      }
+    }
+    peerConn.addEventListener('icegatheringstatechange', check);
+  });
+}
+
+// ──────────────────────────────────────────────────────────────────
+// I.  DATA CHANNEL
+// ──────────────────────────────────────────────────────────────────
+function initDataChannel(ch) {
+  dataChannel = ch;
+  ch.binaryType = 'arraybuffer';
+
+  ch.onopen = () => {
+    logEvent('Data channel open — file transfer ready', 'ok');
+    const pill = document.getElementById('channel-pill');
+    pill.textContent = 'Open';
+    pill.classList.add('open');
+  };
+
+  ch.onclose = () => {
+    logEvent('Data channel closed', 'info');
+    const pill = document.getElementById('channel-pill');
+    pill.textContent = 'Closed';
+    pill.classList.remove('open');
+  };
+
+  ch.onerror = err =>
+    logEvent(`Data channel error: ${err.message || String(err)}`, 'error');
+
+  ch.onmessage = ({ data }) => {
+    if (typeof data === 'string') {
+      handleFileSignal(JSON.parse(data));
+    } else {
+      handleFileChunk(data);
+    }
+  };
+}
+
+// ──────────────────────────────────────────────────────────────────
+// J.  FILE TRANSFER — SEND
+// ──────────────────────────────────────────────────────────────────
+function sendFiles(fileList) {
+  if (!dataChannel || dataChannel.readyState !== 'open') {
+    toast('Data channel not open. Complete the connection first.', 'warn');
+    return;
+  }
+  Array.from(fileList).forEach(f => {
+    _sendQueue = _sendQueue.then(() => doSendFile(f));
+  });
+  // Reset the input so the same file can be re-selected
+  document.getElementById('file-input').value = '';
+}
+
+async function doSendFile(file) {
+  const fileId = `f${Date.now()}_${_fileIdSeed++}`;
+  const itemEl = addFileItem(fileId, file.name, file.size, 'Sending');
+
+  logEvent(`Sending "${file.name}" (${fmtBytes(file.size)})`, 'info');
+
+  // Signal start
+  dataChannel.send(JSON.stringify({
+    type: 'file-start', fileId,
+    name: file.name,
+    size: file.size,
+    mime: file.type || 'application/octet-stream',
+  }));
+
+  const buffer = await file.arrayBuffer();
+  let offset = 0;
+
+  while (offset < buffer.byteLength) {
+    // Back-pressure: wait until buffer drains below 2 MB
+    if (dataChannel.bufferedAmount > 2 * 1024 * 1024) {
+      await new Promise(res => {
+        dataChannel.bufferedAmountLowThreshold = 256 * 1024;
+        dataChannel.addEventListener('bufferedamountlow', res, { once: true });
+      });
+    }
+
+    const end   = Math.min(offset + CHUNK_SIZE, buffer.byteLength);
+    const chunk = buffer.slice(offset, end);
+    dataChannel.send(chunk);
+    offset = end;
+
+    setFileProgress(itemEl, (offset / buffer.byteLength) * 100);
+  }
+
+  dataChannel.send(JSON.stringify({ type: 'file-end', fileId }));
+  setFileProgress(itemEl, 100, 'Sent');
+  logEvent(`"${file.name}" sent successfully`, 'ok');
+}
+
+// ──────────────────────────────────────────────────────────────────
+// K.  FILE TRANSFER — RECEIVE
+// ──────────────────────────────────────────────────────────────────
+function handleFileSignal(msg) {
+  if (msg.type === 'file-start') {
+    _rx = {
+      fileId:   msg.fileId,
+      name:     msg.name,
+      size:     msg.size,
+      mime:     msg.mime,
+      chunks:   [],
+      received: 0,
+      itemEl:   addFileItem(msg.fileId, msg.name, msg.size, 'Receiving'),
+    };
+    logEvent(`Receiving "${msg.name}" (${fmtBytes(msg.size)})`, 'info');
+
+  } else if (msg.type === 'file-end' && _rx) {
+    const blob = new Blob(_rx.chunks, { type: _rx.mime });
+    const url  = URL.createObjectURL(blob);
+
+    // Create download link — safely, no innerHTML with user data
+    const link = document.createElement('a');
+    link.href      = url;
+    link.download  = _rx.name;
+    link.className = 'file-dl-link';
+    link.textContent = 'Download';
+    _rx.itemEl.querySelector('.file-meta').appendChild(link);
+
+    _rx.itemEl.classList.add('done');
+    setFileProgress(_rx.itemEl, 100, 'Received');
+    logEvent(`"${_rx.name}" received`, 'ok');
+    toast(`"${_rx.name}" received — click Download`, 'ok');
+    _rx = null;
+  }
+}
+
+function handleFileChunk(ab) {
+  if (!_rx) return;
+  _rx.chunks.push(ab);
+  _rx.received += ab.byteLength;
+  setFileProgress(_rx.itemEl, (_rx.received / _rx.size) * 100);
+}
+
+// ──────────────────────────────────────────────────────────────────
+// L.  LIVE STATS POLLING
+// ──────────────────────────────────────────────────────────────────
+function startStatsPolling() {
+  stopStatsPolling();
+  statsTimer = setInterval(pollStats, 1500);
+}
+
+function stopStatsPolling() {
+  if (statsTimer) { clearInterval(statsTimer); statsTimer = null; }
+}
+
+async function pollStats() {
+  if (!pc || pc.connectionState !== 'connected') { stopStatsPolling(); return; }
+  try {
+    const stats = await pc.getStats();
+    let rtt = null, videoBytes = 0, audioBytes = 0, packetsLost = 0, packetsSent = 0;
+    let connType = null;
+
+    stats.forEach(r => {
+      if (r.type === 'candidate-pair' && r.state === 'succeeded' && r.nominated) {
+        rtt = r.currentRoundTripTime != null ? (r.currentRoundTripTime * 1000).toFixed(0) : null;
+        connType = r.remoteCandidateId ? 'P2P' : 'relay';
+      }
+      if (r.type === 'outbound-rtp') {
+        const prev = prevStats[r.id] || {};
+        const dt   = prev.timestamp ? (r.timestamp - prev.timestamp) / 1000 : 1;
+        const db   = (r.bytesSent || 0) - (prev.bytesSent || 0);
+        const kbps = dt > 0 ? Math.round((db * 8) / dt / 1000) : 0;
+        if (r.kind === 'video') videoBytes = kbps;
+        if (r.kind === 'audio') audioBytes = kbps;
+        packetsLost += r.packetsLost || 0;
+        packetsSent += r.packetsSent || 0;
+        prevStats[r.id] = r;
+      }
+      if (r.type === 'codec' && r.mimeType && r.kind === 'video') {
+        const codecEl = document.getElementById('codec-badge');
+        codecEl.textContent = r.mimeType.split('/')[1];
+      }
+    });
+
+    const lossRate = packetsSent > 0
+      ? ((packetsLost / packetsSent) * 100).toFixed(1)
+      : '0.0';
+
+    setText('stat-rtt',      rtt ?? '—');
+    setText('stat-video-br', videoBytes || '—');
+    setText('stat-audio-br', audioBytes || '—');
+    setText('stat-loss',     lossRate);
+    if (connType) {
+      setText('stat-path',   connType);
+      const typeBadge = document.getElementById('type-badge');
+      typeBadge.textContent = connType;
+    }
+  } catch (_) { /* stats may not be ready; safe to ignore */ }
+}
+
+// ──────────────────────────────────────────────────────────────────
+// M.  HANG UP AND RESET
+// ──────────────────────────────────────────────────────────────────
+function hangUp() {
+  stopStatsPolling();
+  if (dataChannel) { try { dataChannel.close(); } catch (_) {} dataChannel = null; }
+  if (pc)          { try { pc.close();          } catch (_) {} pc = null; }
+  stopMedia();
+  prevStats = {};
+
+  // Clear SDP fields
+  ['local-offer','local-answer','remote-offer','remote-answer']
+    .forEach(id => { document.getElementById(id).value = ''; });
+
+  // Reset buttons
+  const go = document.getElementById('btn-gen-offer');
+  go.disabled = false;
+  go.innerHTML = renderClockIcon() + 'Generate Offer';
+
+  const ga = document.getElementById('btn-gen-answer');
+  ga.disabled = false;
+  ga.innerHTML = renderCheckCircleIcon() + 'Generate Answer';
+
+  const bc = document.getElementById('btn-connect');
+  bc.disabled = false;
+  bc.innerHTML = renderArrowIcon() + 'Connect';
+
+  document.getElementById('btn-copy-offer').disabled  = true;
+  document.getElementById('btn-copy-answer').disabled = true;
+
+  // Reset video
+  const rv = document.getElementById('remote-video');
+  rv.srcObject = null;
+  document.getElementById('remote-empty').classList.remove('hidden');
+
+  // Reset stats bar
+  document.getElementById('stats-bar').classList.remove('visible');
+  ['stat-rtt','stat-video-br','stat-audio-br','stat-loss','stat-path']
+    .forEach(id => setText(id, '—'));
+
+  // Reset badges
+  document.getElementById('codec-badge').textContent = '';
+  document.getElementById('type-badge').textContent  = '';
+
+  // Reset channel pill
+  const pill = document.getElementById('channel-pill');
+  pill.textContent = 'Closed';
+  pill.classList.remove('open');
+
+  // Reset progress track
+  resetProgressTrack();
+  resetStepCards();
+  setConnBadge('', 'Not connected');
+  syncMuteButtons();
+  logEvent('Connection closed and reset', 'info');
+}
+
+// ──────────────────────────────────────────────────────────────────
+// N.  UI — TABS, STEPS, STATUS
+// ──────────────────────────────────────────────────────────────────
+function switchTab(name) {
+  ['signal','files','log'].forEach(t => {
+    const tab   = document.getElementById(`tab-${t}`);
+    const panel = document.getElementById(`panel-${t}`);
+    const isActive = t === name;
+    tab.classList.toggle('active', isActive);
+    tab.setAttribute('aria-selected', String(isActive));
+    tab.setAttribute('tabindex', isActive ? '0' : '-1');
+    panel.classList.toggle('active', isActive);
+  });
+}
+
+function setConnBadge(state, text) {
+  const badge = document.getElementById('conn-badge');
+  badge.className = 'conn-badge' + (state ? ` is-${state}` : '');
+  document.getElementById('conn-text').textContent = text;
+}
+
+function applyIceStateToUI(state) {
+  const map = {
+    checking:     ['connecting', 'Checking paths...'],
+    connected:    ['connecting', 'Verifying...'],
+    completed:    ['connected',  'Connected'],
+    disconnected: ['connecting', 'Reconnecting...'],
+    failed:       ['error',      'Connection failed'],
+    closed:       ['',           'Closed'],
+  };
+  if (map[state]) setConnBadge(...map[state]);
+}
+
+// Step cards
+function setStepState(n, state) {
+  // state: 'active' | 'done' | 'locked'
+  const card = document.getElementById(`step-${n}`);
+  card.classList.remove('active','done','locked');
+  if (state) card.classList.add(state);
+
+  const node  = document.getElementById(`prog-node-${n}`);
+  const label = document.getElementById(`prog-label-${n}`);
+  node.classList.remove('active','done');
+  label.classList.remove('active','done');
+  if (state === 'active') {
+    node.classList.add('active');
+    label.classList.add('active');
+  } else if (state === 'done') {
+    node.classList.add('done');
+    label.classList.add('done');
+  }
+
+  // Fill connectors
+  if (n > 1) {
+    const fill = document.getElementById(`prog-fill-${n - 1}`);
+    if (fill) fill.style.width = (state === 'done' || state === 'active') ? '100%' : '0%';
+  }
+}
+
+function resetProgressTrack() {
+  [1,2,3].forEach(i => {
+    const node  = document.getElementById(`prog-node-${i}`);
+    const label = document.getElementById(`prog-label-${i}`);
+    node.classList.remove('active','done');
+    label.classList.remove('active','done');
+  });
+  document.getElementById('prog-node-1').classList.add('active');
+  document.getElementById('prog-label-1').classList.add('active');
+  ['prog-fill-1','prog-fill-2'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.style.width = '0%';
+  });
+}
+
+function resetStepCards() {
+  document.getElementById('step-1').className = 'step-card active';
+  document.getElementById('step-2').className = 'step-card locked';
+  document.getElementById('step-3').className = 'step-card locked';
+}
+
+// ──────────────────────────────────────────────────────────────────
+// O.  TOAST NOTIFICATIONS
+// ──────────────────────────────────────────────────────────────────
+function toast(message, type = 'info') {
+  const container = document.getElementById('toast-container');
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+
+  const dot = document.createElement('span');
+  dot.className = 'toast-dot';
+  dot.setAttribute('aria-hidden', 'true');
+
+  const text = document.createElement('span');
+  text.textContent = message;
+
+  el.appendChild(dot);
+  el.appendChild(text);
+  container.appendChild(el);
+
+  setTimeout(() => {
+    el.classList.add('fade-out');
+    el.addEventListener('animationend', () => el.remove(), { once: true });
+  }, 3500);
+}
+
+// ──────────────────────────────────────────────────────────────────
+// P.  LOG
+// ──────────────────────────────────────────────────────────────────
+function logEvent(message, type = 'info') {
+  const scroller = document.getElementById('log');
+  const entry    = document.createElement('div');
+  entry.className = `log-entry ${type}`;
+
+  const t = new Date();
+  const hh = String(t.getHours()).padStart(2,'0');
+  const mm = String(t.getMinutes()).padStart(2,'0');
+  const ss = String(t.getSeconds()).padStart(2,'0');
+
+  const time = document.createElement('span');
+  time.className   = 'log-time';
+  time.textContent = `${hh}:${mm}:${ss}`;
+
+  const level = document.createElement('span');
+  level.className   = 'log-level';
+  const labels = { ok:'OK', error:'ERR', warn:'WARN', info:'INFO' };
+  level.textContent = labels[type] || 'INFO';
+
+  const msg = document.createElement('span');
+  msg.className   = 'log-msg';
+  msg.textContent = message;
+
+  entry.append(time, level, msg);
+  scroller.prepend(entry);
+}
+
+function clearLog() {
+  document.getElementById('log').innerHTML = '';
+}
+
+// ──────────────────────────────────────────────────────────────────
+// Q.  COPY FIELDS
+// ──────────────────────────────────────────────────────────────────
+function copyField(fieldId, btn) {
+  const val = document.getElementById(fieldId).value;
+  if (!val) return;
+
+  const originalHTML = btn.innerHTML;
+
+  navigator.clipboard.writeText(val)
+    .then(() => {
+      btn.innerHTML = renderCheckIcon() + 'Copied';
+      btn.classList.add('copy-flash');
+      setTimeout(() => {
+        btn.innerHTML = originalHTML;
+        btn.classList.remove('copy-flash');
+      }, 2000);
+    })
+    .catch(() => {
+      // Fallback: select and execCommand
+      const ta = document.getElementById(fieldId);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        logEvent('Copied to clipboard via fallback', 'ok');
+      } catch (e) {
+        logEvent('Could not copy automatically — please copy manually', 'warn');
+      }
+    });
+}
+
+// ──────────────────────────────────────────────────────────────────
+// R.  FILE ITEM UI
+// ──────────────────────────────────────────────────────────────────
+function addFileItem(fileId, name, size, statusText) {
+  const wrap = document.getElementById('file-list-wrap');
+  wrap.classList.remove('hidden');
+
+  const list = document.getElementById('file-list');
+  const item = document.createElement('div');
+  item.className = 'file-item';
+  item.id = `fi-${fileId}`;
+
+  // Icon
+  const iconEl = document.createElement('div');
+  iconEl.className = 'file-icon';
+  iconEl.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>`;
+
+  // Meta
+  const meta = document.createElement('div');
+  meta.className = 'file-meta';
+
+  const nameEl = document.createElement('div');
+  nameEl.className = 'file-name';
+  nameEl.title = name;
+  // Safely set as text — avoid XSS from filenames
+  nameEl.textContent = name;
+
+  const infoRow = document.createElement('div');
+  infoRow.className = 'file-info-row';
+
+  const sizeEl = document.createElement('span');
+  sizeEl.className = 'file-size-text';
+  sizeEl.textContent = fmtBytes(size);
+
+  const statusEl = document.createElement('span');
+  statusEl.className = 'file-status-text';
+  statusEl.id = `fs-${fileId}`;
+  statusEl.textContent = statusText;
+
+  infoRow.append(sizeEl, statusEl);
+
+  const progressWrap = document.createElement('div');
+  progressWrap.className = 'file-progress-wrap';
+
+  const progressBar = document.createElement('div');
+  progressBar.className = 'file-progress-bar';
+  progressBar.id = `fp-${fileId}`;
+
+  progressWrap.appendChild(progressBar);
+  meta.append(nameEl, infoRow, progressWrap);
+  item.append(iconEl, meta);
+  list.prepend(item);
+  return item;
+}
+
+function setFileProgress(itemEl, pct, statusText) {
+  const fileId = itemEl.id.replace('fi-', '');
+  const bar    = document.getElementById(`fp-${fileId}`);
+  const status = document.getElementById(`fs-${fileId}`);
+  if (bar)    bar.style.width = `${Math.min(100, Math.round(pct))}%`;
+  if (status && statusText) status.textContent = statusText;
+  if (pct >= 100 && bar) bar.classList.add('complete');
+}
+
+// ──────────────────────────────────────────────────────────────────
+// S.  DRAG AND DROP
+// ──────────────────────────────────────────────────────────────────
+function handleDragOver(e) {
+  e.preventDefault();
+  document.getElementById('drop-zone').classList.add('drag-over');
+}
+
+function handleDragLeave(e) {
+  if (!document.getElementById('drop-zone').contains(e.relatedTarget)) {
+    document.getElementById('drop-zone').classList.remove('drag-over');
+  }
+}
+
+function handleDrop(e) {
+  e.preventDefault();
+  document.getElementById('drop-zone').classList.remove('drag-over');
+  if (e.dataTransfer.files.length) sendFiles(e.dataTransfer.files);
+}
+
+// ──────────────────────────────────────────────────────────────────
+// INLINE SVG HELPERS  (avoids innerHTML where security matters)
+// ──────────────────────────────────────────────────────────────────
+function renderSpinner() {
+  return `<svg class="spinning" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg>`;
+}
+
+function renderCheckIcon() {
+  return `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>`;
+}
+
+function renderCheckCircleIcon() {
+  return `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 12l2 2 4-4"/><circle cx="12" cy="12" r="10"/></svg>`;
+}
+
+function renderClockIcon() {
+  return `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>`;
+}
+
+function renderArrowIcon() {
+  return `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M12 5l7 7-7 7"/></svg>`;
+}
+
+// ──────────────────────────────────────────────────────────────────
+// UTILITIES
+// ──────────────────────────────────────────────────────────────────
+function setText(id, val) {
+  const el = document.getElementById(id);
+  if (el) el.textContent = val;
+}
+
+function fmtBytes(b) {
+  if (b < 1024)           return `${b} B`;
+  if (b < 1024 * 1024)    return `${(b / 1024).toFixed(1)} KB`;
+  if (b < 1024 ** 3)      return `${(b / 1024 / 1024).toFixed(1)} MB`;
+  return `${(b / 1024 ** 3).toFixed(2)} GB`;
+}
+
+// ──────────────────────────────────────────────────────────────────
+// T.  INIT
+// ──────────────────────────────────────────────────────────────────
+document.addEventListener('DOMContentLoaded', () => {
+  resetProgressTrack();
+  syncMuteButtons();
+  logEvent('WebRTC Direct ready', 'ok');
+
+  if (!window.RTCPeerConnection) {
+    toast('RTCPeerConnection not available — update your browser', 'error');
+    logEvent('RTCPeerConnection missing. Browser update required.', 'error');
+  }
+
+  if (!navigator.mediaDevices?.getUserMedia) {
+    logEvent('getUserMedia unavailable — camera and mic may not work on plain HTTP', 'warn');
+  }
+
+  if (!navigator.mediaDevices?.getDisplayMedia) {
+    logEvent('getDisplayMedia unavailable — screen share not supported in this browser/context', 'warn');
+  }
+
+  const isLocalhost = ['localhost','127.0.0.1','::1'].includes(location.hostname);
+  if (location.protocol !== 'https:' && !isLocalhost) {
+    logEvent('Running on plain HTTP — camera, mic, and screen share require HTTPS or localhost', 'warn');
+    toast('Plain HTTP detected — media features require HTTPS', 'warn');
+  }
+
+  // Keyboard navigation for tabs
+  document.querySelector('.tab-strip').addEventListener('keydown', e => {
+    const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+    const idx  = tabs.indexOf(document.activeElement);
+    if (e.key === 'ArrowRight' && idx < tabs.length - 1) { tabs[idx + 1].click(); tabs[idx + 1].focus(); }
+    if (e.key === 'ArrowLeft'  && idx > 0)               { tabs[idx - 1].click(); tabs[idx - 1].focus(); }
+  });
+});
+</script>
+</body>
+</html>
